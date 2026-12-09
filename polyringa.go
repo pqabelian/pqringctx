@@ -289,20 +289,10 @@ func (pp *PublicParameter) PolyANTTAdd(a *PolyANTT, b *PolyANTT) (r *PolyANTT) {
 		log.Panic("PolyANTTAdd: the length of the input polyANTT is not paramDA")
 	}
 
-	bigQA := big.NewInt(pp.paramQA)
-
 	rst := pp.NewPolyANTT()
-
-	tmp := big.NewInt(1)
-	tmp1 := big.NewInt(1)
-	tmp2 := big.NewInt(1)
+	q := pp.paramQA
 	for i := 0; i < pp.paramDA; i++ {
-		tmp1.SetInt64(a.coeffs[i])
-		tmp2.SetInt64(b.coeffs[i])
-		tmp.Add(tmp1, tmp2)
-		tmp.Mod(tmp, bigQA)
-
-		rst.coeffs[i] = reduceInt64(tmp.Int64(), pp.paramQA)
+		rst.coeffs[i] = addModReduceInt64(a.coeffs[i], b.coeffs[i], q)
 	}
 	return rst
 }
@@ -315,61 +305,124 @@ func (pp *PublicParameter) PolyANTTSub(a *PolyANTT, b *PolyANTT) (r *PolyANTT) {
 		log.Panic("PolyANTTSub: the length of the input polyANTT is not paramDA")
 	}
 
-	bigQA := big.NewInt(pp.paramQA)
-
 	rst := pp.NewPolyANTT()
-
-	tmp := big.NewInt(1)
-	tmp1 := big.NewInt(1)
-	tmp2 := big.NewInt(1)
+	q := pp.paramQA
 	for i := 0; i < pp.paramDA; i++ {
-		tmp1.SetInt64(a.coeffs[i])
-		tmp2.SetInt64(b.coeffs[i])
-		tmp.Sub(tmp1, tmp2)
-		tmp.Mod(tmp, bigQA)
-
-		rst.coeffs[i] = reduceInt64(tmp.Int64(), pp.paramQA)
+		rst.coeffs[i] = subModReduceInt64(a.coeffs[i], b.coeffs[i], q)
 	}
 	return rst
+}
+
+// karatsubaScratch holds reusable buffers for PolyANTTMul and PolyANTTVecInnerProduct.
+type karatsubaScratch struct {
+	res  []int64
+	f0p1 []int64
+	g0p1 []int64
+	f0g0 []int64
+	f1g1 []int64
+}
+
+func newKaratsubaScratch(n int) karatsubaScratch {
+	return karatsubaScratch{
+		res:  make([]int64, 4*n),
+		f0p1: make([]int64, n),
+		g0p1: make([]int64, n),
+		f0g0: make([]int64, 2*n),
+		f1g1: make([]int64, 2*n),
+	}
+}
+
+// mulKaratsubaInto computes F*G (where len(a)==len(b)==2*n) into sc.res without allocations.
+func mulKaratsubaInto(a, b []int64, n int, q int64, sc *karatsubaScratch) {
+	f0 := a[:n]
+	f1 := a[n : 2*n]
+	g0 := b[:n]
+	g1 := b[n : 2*n]
+
+	res := sc.res
+	f0g0 := sc.f0g0
+	f1g1 := sc.f1g1
+	f0p1 := sc.f0p1
+	g0p1 := sc.g0p1
+
+	for i := range res {
+		res[i] = 0
+	}
+	for i := range f0g0 {
+		f0g0[i] = 0
+		f1g1[i] = 0
+	}
+
+	for i := 0; i < n; i++ {
+		f0i := f0[i]
+		f1i := f1[i]
+		for j := 0; j < n; j++ {
+			f0g0[i+j] = addModReduceInt64(f0g0[i+j], mulModReduceInt64(f0i, g0[j], q), q)
+			f1g1[i+j] = addModReduceInt64(f1g1[i+j], mulModReduceInt64(f1i, g1[j], q), q)
+		}
+	}
+	for i := 0; i < 2*n; i++ {
+		res[i] = addModReduceInt64(res[i], f0g0[i], q)
+		res[i+2*n] = addModReduceInt64(res[i+2*n], f1g1[i], q)
+		f0g0[i] = addModReduceInt64(f0g0[i], f1g1[i], q)
+		f1g1[i] = 0
+	}
+	for i := 0; i < n; i++ {
+		f0p1[i] = addModReduceInt64(f0[i], f1[i], q)
+		g0p1[i] = addModReduceInt64(g0[i], g1[i], q)
+	}
+	for i := 0; i < n; i++ {
+		f0p1i := f0p1[i]
+		for j := 0; j < n; j++ {
+			f1g1[i+j] = addModReduceInt64(f1g1[i+j], mulModReduceInt64(f0p1i, g0p1[j], q), q)
+		}
+	}
+	for i := 0; i < 2*n; i++ {
+		f1g1[i] = subModReduceInt64(f1g1[i], f0g0[i], q)
+		res[i+n] = addModReduceInt64(res[i+n], f1g1[i], q)
+	}
+}
+
+func (pp *PublicParameter) polyANTTMulAddInto(dst, a, b []int64, add bool, sc *karatsubaScratch) {
+	groupSize := 2 * pp.paramDA / pp.paramZetaAOrder
+	groupNum := pp.paramDA / groupSize
+	halfGroup := groupSize / 2
+	halfZetaOrder := pp.paramZetaAOrder / 2
+	q := pp.paramQA
+
+	for i := 0; i < groupNum; i++ {
+		base := i * groupSize
+		left := a[base : base+groupSize]
+		right := b[base : base+groupSize]
+		mulKaratsubaInto(left, right, halfGroup, q, sc)
+
+		zetaIdx := pp.paramNTTAFactors[i>>1]
+		if i&1 == 0 {
+			zetaIdx += halfZetaOrder
+		}
+		zeta := pp.paramZetasA[zetaIdx]
+
+		tr := sc.res
+		for j := 0; j < groupSize; j++ {
+			prod := mulModReduceInt64(tr[j+groupSize], zeta, q)
+			val := addModReduceInt64(tr[j], prod, q)
+			if add {
+				dst[base+j] = addModReduceInt64(dst[base+j], val, q)
+			} else {
+				dst[base+j] = val
+			}
+		}
+	}
 }
 
 func (pp *PublicParameter) PolyANTTMul(a *PolyANTT, b *PolyANTT) *PolyANTT {
 	if len(a.coeffs) != pp.paramDA || len(b.coeffs) != pp.paramDA {
 		log.Panic("PolyANTTMul: the length of the input polyANTT is not paramDA")
 	}
-	bigQA := big.NewInt(pp.paramQA)
 	rst := pp.NewPolyANTT()
-	factor := make([]int, pp.paramZetaAOrder/2)
-	for i := 0; i < pp.paramZetaAOrder/4; i++ {
-		factor[2*i] = pp.paramNTTAFactors[i] + pp.paramZetaAOrder/2
-		factor[2*i+1] = pp.paramNTTAFactors[i]
-	}
-	// the size of every group is pp.paramDA/(pp.paramZetaAOrder/2)
 	groupSize := 2 * pp.paramDA / pp.paramZetaAOrder
-	// the group num is pp.paramDA / groupSize
-	groupNum := pp.paramDA / groupSize
-	left := make([]int64, groupSize)
-	right := make([]int64, groupSize)
-	// perform multiply in every group
-	for i := 0; i < groupNum; i++ {
-		for j := 0; j < groupSize; j++ {
-			left[j] = a.coeffs[i*groupSize+j]
-			right[j] = b.coeffs[i*groupSize+j]
-		}
-		tr := pp.MulKaratsuba(left, right, groupSize/2)
-		// reduce with zetasA[i]
-		var op1, op2 *big.Int
-		for j := 0; j < groupSize; j++ {
-			op1 = big.NewInt(tr[j+groupSize])
-			op2 = big.NewInt(pp.paramZetasA[factor[i]])
-			op1.Mul(op1, op2)
-			op1.Mod(op1, bigQA)
-			tr[j] = reduceInt64(tr[j]+op1.Int64(), pp.paramQA)
-		}
-		for j := 0; j < groupSize; j++ {
-			rst.coeffs[i*groupSize+j] = tr[j]
-		}
-	}
+	sc := newKaratsubaScratch(groupSize / 2)
+	pp.polyANTTMulAddInto(rst.coeffs, a.coeffs, b.coeffs, false, &sc)
 	return rst
 }
 
@@ -405,10 +458,19 @@ func (pp *PublicParameter) PolyANTTVecInnerProduct(a *PolyANTTVec, b *PolyANTTVe
 	if len(a.polyANTTs) != vecLen || len(b.polyANTTs) != vecLen {
 		log.Panic("PolyANTTVecInnerProduct: the length of the input vector not equal to specific length")
 	}
-	var rst = pp.NewZeroPolyANTT()
+	rst := pp.NewZeroPolyANTT()
+	if vecLen == 0 {
+		return rst
+	}
+	groupSize := 2 * pp.paramDA / pp.paramZetaAOrder
+	sc := newKaratsubaScratch(groupSize / 2)
 	for i := 0; i < vecLen; i++ {
-		tmp := pp.PolyANTTMul(a.polyANTTs[i], b.polyANTTs[i])
-		rst = pp.PolyANTTAdd(rst, tmp)
+		ac := a.polyANTTs[i].coeffs
+		bc := b.polyANTTs[i].coeffs
+		if len(ac) != pp.paramDA || len(bc) != pp.paramDA {
+			log.Panic("PolyANTTMul: the length of the input polyANTT is not paramDA")
+		}
+		pp.polyANTTMulAddInto(rst.coeffs, ac, bc, i > 0, &sc)
 	}
 	return rst
 }
@@ -455,76 +517,12 @@ func (pp *PublicParameter) PolyANTTVecScaleMul(polyANTTScale *PolyANTT, polyANTT
 // F[0]+F[1],G[0]+G[1],F[0]G[0],F[1]G[1] as intermediate variables
 // It uses several addition/subtraction to substitute  multiplication
 func (pp *PublicParameter) MulKaratsuba(a, b []int64, n int) []int64 {
-	bigQA := big.NewInt(pp.paramQA)
 	if len(a) != 2*n || len(b) != 2*n {
 		log.Fatal("MulKaratsuba() called by array with invalid length")
 	}
-	res := make([]int64, 4*n)
-	f := make([][]int64, 2)
-	g := make([][]int64, 2)
-	// low n  -> f[0],g[0]
-	// high n -> f[1],g[1]
-	for i := 0; i < 2; i++ {
-		f[i] = make([]int64, n)
-		g[i] = make([]int64, n)
-		for j := 0; j < n; j++ {
-			f[i][j] = a[j+i*n]
-			g[i][j] = b[j+i*n]
-		}
-	}
-	f0g0 := make([]int64, 2*n)
-	f1g1 := make([]int64, 2*n)
-
-	var left, right big.Int
-	for i := 0; i < n; i++ {
-		for j := 0; j < n; j++ {
-			// f0*g0
-			left.SetInt64(f[0][i])
-			right.SetInt64(g[0][j])
-			left.Mul(&left, &right)
-			left.Mod(&left, bigQA)
-			f0g0[i+j] = reduceInt64(f0g0[i+j]+left.Int64(), pp.paramQA)
-			// f1*g1
-			left.SetInt64(f[1][i])
-			right.SetInt64(g[1][j])
-			left.Mul(&left, &right)
-			left.Mod(&left, bigQA)
-			f1g1[i+j] = reduceInt64(f1g1[i+j]+left.Int64(), pp.paramQA)
-		}
-	}
-	// f0g0 + x^(2n) * f1g1
-	for i := 0; i < 2*n; i++ {
-		res[i] = reduceInt64(res[i]+f0g0[i], pp.paramQA)
-		res[i+2*n] = reduceInt64(res[i+2*n]+f1g1[i], pp.paramQA)
-	}
-	// f0g0=f0g0+f1g1
-	for i := 0; i < 2*n; i++ {
-		f0g0[i] = reduceInt64(f0g0[i]+f1g1[i], pp.paramQA)
-		f1g1[i] = 0
-	}
-	// f1g1=(f0+f1)(g0+g1)
-	for i := 0; i < n; i++ {
-		f[0][i] = reduceInt64(f[0][i]+f[1][i], pp.paramQA)
-		g[0][i] = reduceInt64(g[0][i]+g[1][i], pp.paramQA)
-	}
-	for i := 0; i < n; i++ {
-		for j := 0; j < n; j++ {
-			// f1g1[i+j]+= f[0][i] * g[0][j]
-			left.SetInt64(f[0][i])
-			right.SetInt64(g[0][j])
-			left.Mul(&left, &right)
-			left.Mod(&left, bigQA)
-			f1g1[i+j] = reduceInt64(f1g1[i+j]+left.Int64(), pp.paramQA)
-		}
-	}
-	// f1g1 = f1g1 - f0g0 = (f0+f1)(g0+g1)-(f0g0+f1g1)
-	for i := 0; i < 2*n; i++ {
-		f1g1[i] = reduceInt64(f1g1[i]-f0g0[i], pp.paramQA)
-	}
-	for i := 0; i < 2*n; i++ {
-		res[i+n] = reduceInt64(res[i+n]+f1g1[i], pp.paramQA)
-	}
-	return res
+	sc := newKaratsubaScratch(n)
+	mulKaratsubaInto(a, b, n, pp.paramQA, &sc)
+	return sc.res
 }
 
 // PolyANTTVecEqualCheck

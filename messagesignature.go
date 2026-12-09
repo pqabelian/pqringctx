@@ -12,15 +12,25 @@ func (pp *PublicParameter) MessageSignatureSign(message []byte, cryptoSpendSecre
 	if len(message) == 0 {
 		return nil, fmt.Errorf("MessageSignatureSign: the input message is nil/empty")
 	}
+	if len(cryptoSpendSecretKey) <= 5 {
+		return nil, fmt.Errorf("MessageSignatureSign: the input cryptoSpendSecretKey has invalid length %d", len(cryptoSpendSecretKey))
+	}
 
 	// H( H(msg||nonce) || nonce_reverse）
 	nonce := RandomBytes(64)
-	contentDigest1 := sha3.Sum512(append(message, nonce...))
+	h := sha3.New512()
+	h.Write(message)
+	h.Write(nonce)
+	contentDigest1 := h.Sum(nil)
+
 	nonceReverse := make([]byte, len(nonce))
 	for i := 0; i < len(nonce); i++ {
 		nonceReverse[i] = nonce[len(nonce)-1-i]
 	}
-	contentDigest2 := sha3.Sum512(append(contentDigest1[:], nonceReverse...))
+	h.Reset()
+	h.Write(contentDigest1)
+	h.Write(nonceReverse)
+	contentDigest2 := h.Sum(nil)
 
 	coinSpendSecretKey := cryptoSpendSecretKey[5:]
 	apkForSingle, askSp, err := pp.coinSpendSecretKeyForPKHSingleParse(coinSpendSecretKey)
@@ -53,17 +63,27 @@ func (pp *PublicParameter) MessageSignatureVerify(message []byte, sig *MessageSi
 	if len(message) == 0 {
 		return fmt.Errorf("MessageSignatureVerify: the input message is nil/empty")
 	}
+	if sig == nil || sig.apk == nil || sig.simpleSig == nil || len(sig.nonce) != 64 {
+		return fmt.Errorf("MessageSignatureVerify: the input signature is nil or invalid")
+	}
 
 	// H( H(msg||nonce) || nonce_reverse）
 	nonce := sig.nonce
-	contentDigest1 := sha3.Sum512(append(message, nonce...))
+	h := sha3.New512()
+	h.Write(message)
+	h.Write(nonce)
+	contentDigest1 := h.Sum(nil)
+
 	nonceReverse := make([]byte, len(nonce))
 	for i := 0; i < len(nonce); i++ {
 		nonceReverse[i] = nonce[len(nonce)-1-i]
 	}
-	contentDigest2 := sha3.Sum512(append(contentDigest1[:], nonceReverse...))
+	h.Reset()
+	h.Write(contentDigest1)
+	h.Write(nonceReverse)
+	contentDigest2 := h.Sum(nil)
 
-	return pp.simpleSignatureVerify(sig.apk.t, contentDigest2[:], sig.simpleSig)
+	return pp.simpleSignatureVerify(sig.apk.t, contentDigest2, sig.simpleSig)
 }
 
 type MessageSignature struct {
@@ -73,8 +93,8 @@ type MessageSignature struct {
 }
 
 func (pp *PublicParameter) MessageSignatureMatch(sig *MessageSignature, coinAddress []byte) error {
-	if sig == nil || len(coinAddress) == 0 {
-		return fmt.Errorf("MessageSignatureMatch: the input signature or coinAddress is nil/empty")
+	if sig == nil || sig.apk == nil || len(coinAddress) < 1+HashOutputBytesLen {
+		return fmt.Errorf("MessageSignatureMatch: the input signature or coinAddress is nil/invalid")
 	}
 
 	apkHashInAddress := make([]byte, HashOutputBytesLen)

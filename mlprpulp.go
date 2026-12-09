@@ -2150,6 +2150,9 @@ func (pp *PublicParameter) RpulpProofSanityCheck(rpulpProof *RpulpProofMLP) bool
 			return false
 		}
 		for i := 0; i < n; i++ {
+			if rpulpProof.cmt_zs[t][i] == nil {
+				return false
+			}
 			if len(rpulpProof.cmt_zs[t][i].polyCs) != pp.paramLC {
 				return false
 			}

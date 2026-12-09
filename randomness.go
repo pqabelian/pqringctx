@@ -33,32 +33,38 @@ func filterWithBound(buf []byte, expectedCount int, bitNumPerSample int, positiv
 	for gotNum < expectedCount && remainderBitsNum >= bitNumPerSample {
 		tmpSample = int64(0)
 		for i := 0; i < byteNum; i++ {
-			tmpByte = ((buf[byteCur+1] & (1<<bitCur - 1)) << (8 - bitCur)) | (buf[byteCur] >> bitCur)
+			if bitCur == 0 {
+				tmpByte = buf[byteCur]
+			} else {
+				tmpByte = ((buf[byteCur+1] & (1<<bitCur - 1)) << (8 - bitCur)) | (buf[byteCur] >> bitCur)
+			}
 			tmpSample |= int64(tmpByte) << (i * 8)
 
 			byteCur += 1
 		}
 
-		if bitCur+bitNum < 8 {
-			// fetch bitCur ~ bitCur+bitNum-1 of buf[byteCur]
-			tmpByte = (buf[byteCur] >> bitCur) & (1<<bitNum - 1)
-			tmpSample |= int64(tmpByte) << (byteNum * 8)
+		if bitNum > 0 {
+			if bitCur+bitNum < 8 {
+				// fetch bitCur ~ bitCur+bitNum-1 of buf[byteCur]
+				tmpByte = (buf[byteCur] >> bitCur) & (1<<bitNum - 1)
+				tmpSample |= int64(tmpByte) << (byteNum * 8)
 
-			bitCur = bitCur + bitNum
-		} else if bitCur+bitNum == 8 {
-			tmpByte = buf[byteCur] >> bitCur
-			tmpSample |= int64(tmpByte) << (byteNum * 8)
+				bitCur = bitCur + bitNum
+			} else if bitCur+bitNum == 8 {
+				tmpByte = buf[byteCur] >> bitCur
+				tmpSample |= int64(tmpByte) << (byteNum * 8)
 
-			byteCur += 1
-			bitCur = 0
-		} else {
-			//	fetch buf[byteCur][bitCur]~buf[byteCur][7]~buf[byteCur+1][(bitCur + bitNum)%8-1]
-			nextBitCur := (bitCur + bitNum) % 8
-			tmpByte = ((buf[byteCur+1] & (1<<nextBitCur - 1)) << (8 - bitCur)) | (buf[byteCur] >> bitCur)
-			tmpSample |= int64(tmpByte) << (byteNum * 8)
+				byteCur += 1
+				bitCur = 0
+			} else {
+				//	fetch buf[byteCur][bitCur]~buf[byteCur][7]~buf[byteCur+1][(bitCur + bitNum)%8-1]
+				nextBitCur := (bitCur + bitNum) % 8
+				tmpByte = ((buf[byteCur+1] & (1<<nextBitCur - 1)) << (8 - bitCur)) | (buf[byteCur] >> bitCur)
+				tmpSample |= int64(tmpByte) << (byteNum * 8)
 
-			byteCur += 1
-			bitCur = nextBitCur
+				byteCur += 1
+				bitCur = nextBitCur
+			}
 		}
 
 		if tmpSample <= positiveBound {
