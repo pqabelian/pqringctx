@@ -11,9 +11,23 @@ import (
 )
 
 const (
-	ErrInvalidLength = "invalid length"
-	ErrNilPointer    = "there are nil pointer"
+	ErrInvalidLength   = "invalid length"
+	ErrNilPointer      = "there are nil pointer"
+	MaxAllowedSliceLen = uint64(65536)
 )
+
+// readVarIntBounded reads a VarInt and rejects counts exceeding maxAllowed to
+// prevent OOM or makeslice panics on crafted inputs.
+func readVarIntBounded(r io.Reader, maxAllowed uint64, fieldName string) (uint64, error) {
+	count, err := ReadVarInt(r)
+	if err != nil {
+		return 0, err
+	}
+	if count > maxAllowed {
+		return 0, fmt.Errorf("%s is larger than the max allowed count [count %d, max %d]", fieldName, count, maxAllowed)
+	}
+	return count, nil
+}
 
 // PolyANTTSerializeSize
 // For PolyANTT, each coefficient lies in the scope [-(q_a-1)/2, (q_a-1)/2].
@@ -150,7 +164,7 @@ func (pp *PublicParameter) writePolyANTTVec(w io.Writer, a *PolyANTTVec) error {
 func (pp *PublicParameter) readPolyANTTVec(r io.Reader) (*PolyANTTVec, error) {
 	var err error
 	var count uint64
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "PolyANTTVec.polyANTTs")
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +327,7 @@ func (pp *PublicParameter) writePolyAVecEta(w io.Writer, a *PolyAVec) error {
 func (pp *PublicParameter) readPolyAVecEta(r io.Reader) (*PolyAVec, error) {
 	var err error
 	var count uint64
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "PolyAVec.polyAs")
 	if err != nil {
 		return nil, err
 	}
@@ -611,7 +625,7 @@ func (pp *PublicParameter) writePolyCNTTVec(w io.Writer, c *PolyCNTTVec) error {
 func (pp *PublicParameter) readPolyCNTTVec(r io.Reader) (*PolyCNTTVec, error) {
 	var err error
 	var count uint64
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "PolyCNTTVec.polyCNTTs")
 	if err != nil {
 		return nil, err
 	}
@@ -783,7 +797,7 @@ func (pp *PublicParameter) writePolyCVecEta(w io.Writer, a *PolyCVec) error {
 func (pp *PublicParameter) readPolyCVecEta(r io.Reader) (*PolyCVec, error) {
 	var err error
 	var count uint64
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "PolyCVec.polyCs")
 	if err != nil {
 		return nil, err
 	}
@@ -1252,7 +1266,7 @@ func (pp *PublicParameter) DeserializeRpulpProof(serializedRpulpProof []byte) (*
 
 	// c_waves []*PolyCNTT
 	var c_waves []*PolyCNTT
-	count, err := ReadVarInt(r)
+	count, err := readVarIntBounded(r, MaxAllowedSliceLen, "rpulpProof.c_waves")
 	if err != nil {
 		return nil, err
 	}
@@ -1292,7 +1306,7 @@ func (pp *PublicParameter) DeserializeRpulpProof(serializedRpulpProof []byte) (*
 
 	//cmt_zs  [][]*PolyCVec eta
 	var cmt_zs [][]*PolyCVec
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "rpulpProof.cmt_zs")
 	if err != nil {
 		return nil, err
 	}
@@ -1300,7 +1314,7 @@ func (pp *PublicParameter) DeserializeRpulpProof(serializedRpulpProof []byte) (*
 		cmt_zs = make([][]*PolyCVec, count)
 		var tcount uint64
 		for i := uint64(0); i < count; i++ {
-			tcount, err = ReadVarInt(r)
+			tcount, err = readVarIntBounded(r, MaxAllowedSliceLen, "rpulpProof.cmt_zs[i]")
 			if err != nil {
 				return nil, err
 			}
@@ -1318,7 +1332,7 @@ func (pp *PublicParameter) DeserializeRpulpProof(serializedRpulpProof []byte) (*
 
 	//zs      []*PolyCNTTVec eta
 	var zs []*PolyCVec
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "rpulpProof.zs")
 	if err != nil {
 		return nil, err
 	}
@@ -1438,7 +1452,7 @@ func (pp *PublicParameter) DeserializeCbTxWitnessJ1(serializedWitness []byte) (*
 
 	//zs      []*PolyCNTTVec eta
 	var zs []*PolyCVec
-	count, err := ReadVarInt(r)
+	count, err := readVarIntBounded(r, MaxAllowedSliceLen, "CbTxWitnessJ1.zs")
 	if err != nil {
 		return nil, err
 	}
@@ -1585,7 +1599,7 @@ func (pp *PublicParameter) DeserializeCbTxWitnessJ2(serializedCbTxWitness []byte
 
 	// c_hats     []*PolyCNTT
 	var c_hats []*PolyCNTT
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "CbTxWitnessJ2.c_hats")
 	if err != nil {
 		return nil, err
 	}
@@ -1716,7 +1730,7 @@ func (pp *PublicParameter) DeserializeCoinbaseTx(serializedCbTx []byte, withWitn
 
 	// OutputTxos []*txo
 	var OutputTxos []*Txo
-	outTxoNum, err := ReadVarInt(r)
+	outTxoNum, err := readVarIntBounded(r, MaxAllowedSliceLen, "CoinbaseTx.OutputTxos")
 	if err != nil {
 		return nil, err
 	}
@@ -1931,7 +1945,7 @@ func (pp *PublicParameter) DeserializeElrsSignature(serializeElrsSignature []byt
 
 	// seeds [][]byte
 	var seeds [][]byte
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "elrsSignature.seeds")
 	if err != nil {
 		return nil, err
 	}
@@ -1947,7 +1961,7 @@ func (pp *PublicParameter) DeserializeElrsSignature(serializeElrsSignature []byt
 
 	// z_as  []*PolyAVec eta
 	var z_as []*PolyAVec
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "elrsSignature.z_as")
 	if err != nil {
 		return nil, err
 	}
@@ -1962,7 +1976,7 @@ func (pp *PublicParameter) DeserializeElrsSignature(serializeElrsSignature []byt
 	}
 	// z_cs  [][]*PolyCVec
 	var z_cs [][]*PolyCVec
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "elrsSignature.z_cs")
 	if err != nil {
 		return nil, err
 	}
@@ -1970,7 +1984,7 @@ func (pp *PublicParameter) DeserializeElrsSignature(serializeElrsSignature []byt
 		z_cs = make([][]*PolyCVec, count)
 		var tcount uint64
 		for i := uint64(0); i < count; i++ {
-			tcount, err = ReadVarInt(r)
+			tcount, err = readVarIntBounded(r, MaxAllowedSliceLen, "elrsSignature.z_cs[i]")
 			if err != nil {
 				return nil, err
 			}
@@ -1985,7 +1999,7 @@ func (pp *PublicParameter) DeserializeElrsSignature(serializeElrsSignature []byt
 	}
 	// z_cps [][]*PolyCVec eta
 	var z_cps [][]*PolyCVec
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "elrsSignature.z_cps")
 	if err != nil {
 		return nil, err
 	}
@@ -1993,7 +2007,7 @@ func (pp *PublicParameter) DeserializeElrsSignature(serializeElrsSignature []byt
 		z_cps = make([][]*PolyCVec, count)
 		var tcount uint64
 		for i := uint64(0); i < count; i++ {
-			tcount, err = ReadVarInt(r)
+			tcount, err = readVarIntBounded(r, MaxAllowedSliceLen, "elrsSignature.z_cps[i]")
 			if err != nil {
 				return nil, err
 			}
@@ -2197,7 +2211,7 @@ func (pp *PublicParameter) DeserializeTrTxWitness(serializedTrTxWitness []byte) 
 
 	// ma_ps     []*PolyANTT
 	var ma_ps []*PolyANTT
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "TrTxWitness.ma_ps")
 	if err != nil {
 		return nil, err
 	}
@@ -2213,7 +2227,7 @@ func (pp *PublicParameter) DeserializeTrTxWitness(serializedTrTxWitness []byte) 
 
 	// cmt_ps     []*ValueCommitment
 	var cmt_ps []*ValueCommitment
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "TrTxWitness.cmt_ps")
 	if err != nil {
 		return nil, err
 	}
@@ -2234,7 +2248,7 @@ func (pp *PublicParameter) DeserializeTrTxWitness(serializedTrTxWitness []byte) 
 
 	// elrsSigs   []*elrsSignature
 	var elrsSigs []*elrsSignature
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "TrTxWitness.elrsSigs")
 	if err != nil {
 		return nil, err
 	}
@@ -2261,7 +2275,7 @@ func (pp *PublicParameter) DeserializeTrTxWitness(serializedTrTxWitness []byte) 
 
 	// c_hats     []*PolyCNTT
 	var c_hats []*PolyCNTT
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "TrTxWitness.c_hats")
 	if err != nil {
 		return nil, err
 	}
@@ -2366,7 +2380,7 @@ func (pp *PublicParameter) deserializeTrTxInput(serialziedTrTxInput []byte) (*Tr
 
 	//TxoList      []*LgrTxo
 	var TxoList []*LgrTxo
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "TrTxInput.TxoList")
 	if err != nil {
 		return nil, err
 	}
@@ -2510,7 +2524,7 @@ func (pp *PublicParameter) DeserializeTransferTx(serializedTrTx []byte, withWitn
 
 	// Inputs     []*TrTxInput
 	var Inputs []*TrTxInput
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "TransferTx.Inputs")
 	if err != nil {
 		return nil, err
 	}
@@ -2530,7 +2544,7 @@ func (pp *PublicParameter) DeserializeTransferTx(serializedTrTx []byte, withWitn
 
 	// OutputTxos []*txo
 	var OutputTxos []*Txo
-	count, err = ReadVarInt(r)
+	count, err = readVarIntBounded(r, MaxAllowedSliceLen, "TransferTx.OutputTxos")
 	if err != nil {
 		return nil, err
 	}

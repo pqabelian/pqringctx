@@ -3,6 +3,7 @@ package pqringctx
 import (
 	"errors"
 	"math/big"
+	"math/bits"
 )
 
 // RpUlpType is the type for difference transaction
@@ -651,6 +652,86 @@ func reduceInt64(a int64, q int64) int64 {
 	}
 
 	return r
+}
+
+// addModReduceInt64 returns reduceInt64(a+b, q) without big.Int allocations.
+// It assumes q > 0 is odd and q < 1<<62 when a, b are in [-(q-1)/2, (q-1)/2].
+func addModReduceInt64(a, b, q int64) int64 {
+	sum := a + b
+	m := (q - 1) >> 1
+	if sum > m {
+		if sum-q <= m {
+			return sum - q
+		}
+		return reduceInt64(sum, q)
+	}
+	if sum < -m {
+		if sum+q >= -m {
+			return sum + q
+		}
+		return reduceInt64(sum, q)
+	}
+	return sum
+}
+
+// subModReduceInt64 returns reduceInt64(a-b, q) without big.Int allocations.
+// It assumes q > 0 is odd and q < 1<<62 when a, b are in [-(q-1)/2, (q-1)/2].
+func subModReduceInt64(a, b, q int64) int64 {
+	diff := a - b
+	m := (q - 1) >> 1
+	if diff > m {
+		if diff-q <= m {
+			return diff - q
+		}
+		return reduceInt64(diff, q)
+	}
+	if diff < -m {
+		if diff+q >= -m {
+			return diff + q
+		}
+		return reduceInt64(diff, q)
+	}
+	return diff
+}
+
+// mulModReduceInt64 returns reduceInt64(a*b, q) using 128-bit unsigned arithmetic
+// without big.Int allocations. q is assumed to be an odd positive int64.
+func mulModReduceInt64(a, b, q int64) int64 {
+	if a == 0 || b == 0 {
+		return 0
+	}
+	neg := (a < 0) != (b < 0)
+	var ua, ub uint64
+	if a < 0 {
+		ua = uint64(-a)
+	} else {
+		ua = uint64(a)
+	}
+	if b < 0 {
+		ub = uint64(-b)
+	} else {
+		ub = uint64(b)
+	}
+	uq := uint64(q)
+	hi, lo := bits.Mul64(ua, ub)
+	if hi >= uq {
+		_, hi = bits.Div64(0, hi, uq)
+	}
+	_, rem := bits.Div64(hi, lo, uq)
+	if rem == 0 {
+		return 0
+	}
+	m := (uq - 1) >> 1
+	if neg {
+		if rem <= m {
+			return -int64(rem)
+		}
+		return int64(uq - rem)
+	}
+	if rem <= m {
+		return int64(rem)
+	}
+	return -int64(uq - rem)
 }
 
 // intToBinary() returns the bit representation of v, supposing paramDc >= 64

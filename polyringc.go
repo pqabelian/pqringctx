@@ -319,20 +319,10 @@ func (pp *PublicParameter) PolyCNTTAdd(a *PolyCNTT, b *PolyCNTT) (r *PolyCNTT) {
 		log.Panic("the length of the input polyCNTT is not paramDC")
 	}
 
-	bigQc := big.NewInt(pp.paramQC)
-
 	rst := pp.NewPolyCNTT()
-
-	tmp := big.NewInt(1)
-	tmp1 := big.NewInt(1)
-	tmp2 := big.NewInt(1)
+	q := pp.paramQC
 	for i := 0; i < pp.paramDC; i++ {
-		tmp1.SetInt64(a.coeffs[i])
-		tmp2.SetInt64(b.coeffs[i])
-		tmp.Add(tmp1, tmp2)
-		tmp.Mod(tmp, bigQc)
-
-		rst.coeffs[i] = reduceInt64(tmp.Int64(), pp.paramQC)
+		rst.coeffs[i] = addModReduceInt64(a.coeffs[i], b.coeffs[i], q)
 	}
 	return rst
 }
@@ -345,20 +335,10 @@ func (pp *PublicParameter) PolyCNTTSub(a *PolyCNTT, b *PolyCNTT) (r *PolyCNTT) {
 		log.Panic("the length of the input polyCNTT is not paramDC")
 	}
 
-	bigQc := big.NewInt(pp.paramQC)
-
 	rst := pp.NewPolyCNTT()
-
-	tmp := big.NewInt(1)
-	tmp1 := big.NewInt(1)
-	tmp2 := big.NewInt(1)
+	q := pp.paramQC
 	for i := 0; i < pp.paramDC; i++ {
-		tmp1.SetInt64(a.coeffs[i])
-		tmp2.SetInt64(b.coeffs[i])
-		tmp.Sub(tmp1, tmp2)
-		tmp.Mod(tmp, bigQc)
-
-		rst.coeffs[i] = reduceInt64(tmp.Int64(), pp.paramQC)
+		rst.coeffs[i] = subModReduceInt64(a.coeffs[i], b.coeffs[i], q)
 	}
 	return rst
 }
@@ -371,20 +351,10 @@ func (pp *PublicParameter) PolyCNTTMul(a *PolyCNTT, b *PolyCNTT) (r *PolyCNTT) {
 		log.Panic("PolyCNTTMul: the length of the input polyCNTT is not paramDC")
 	}
 
-	bigQc := big.NewInt(pp.paramQC)
-
 	rst := pp.NewPolyCNTT()
-	tmp := big.NewInt(1)
-	tmp1 := big.NewInt(1)
-	tmp2 := big.NewInt(1)
+	q := pp.paramQC
 	for i := 0; i < pp.paramDC; i++ {
-		tmp1.SetInt64(a.coeffs[i])
-		tmp2.SetInt64(b.coeffs[i])
-		tmp.Mul(tmp1, tmp2)
-		//		rst.coeffs[i] = reduceBigInt(&tmp, pp.paramQC)
-		tmp.Mod(tmp, bigQc)
-
-		rst.coeffs[i] = reduceInt64(tmp.Int64(), pp.paramQC)
+		rst.coeffs[i] = mulModReduceInt64(a.coeffs[i], b.coeffs[i], q)
 	}
 	return rst
 }
@@ -421,10 +391,25 @@ func (pp *PublicParameter) PolyCNTTVecInnerProduct(a *PolyCNTTVec, b *PolyCNTTVe
 	if len(a.polyCNTTs) != vecLen || len(b.polyCNTTs) != vecLen {
 		log.Panic("PolyCNTTVecInnerProduct: the length of the input polyCNTT should be specific length")
 	}
-	var rst = pp.NewZeroPolyCNTT()
+	rst := pp.NewZeroPolyCNTT()
+	q := pp.paramQC
+	dc := pp.paramDC
 	for i := 0; i < vecLen; i++ {
-		tmp := pp.PolyCNTTMul(a.polyCNTTs[i], b.polyCNTTs[i])
-		rst = pp.PolyCNTTAdd(rst, tmp)
+		ac := a.polyCNTTs[i].coeffs
+		bc := b.polyCNTTs[i].coeffs
+		if len(ac) != dc || len(bc) != dc {
+			log.Panic("PolyCNTTMul: the length of the input polyCNTT is not paramDC")
+		}
+		if i == 0 {
+			for j := 0; j < dc; j++ {
+				rst.coeffs[j] = mulModReduceInt64(ac[j], bc[j], q)
+			}
+		} else {
+			for j := 0; j < dc; j++ {
+				prod := mulModReduceInt64(ac[j], bc[j], q)
+				rst.coeffs[j] = addModReduceInt64(rst.coeffs[j], prod, q)
+			}
+		}
 	}
 	return rst
 }
